@@ -111,4 +111,49 @@ describe('attribution-policy-v1 synthetic cross-repository fixtures', () => {
       }),
     ).toThrow(/max 10 linked repositories/i);
   });
+
+  it('counts resolved co-authors independently of missing attribution and linked mirrors', () => {
+    const community = { id: 46, name: 'Synthetic Studio' };
+    const repositories = [501, 502].map((repositoryId) => ({
+      repositoryId, slug: `studio/r${repositoryId}`, isPublic: true,
+      syncStatus: 'complete' as const, syncedAt: '2026-11-18T12:00:00.000Z',
+    }));
+    const shared = {
+      sha: 'a'.repeat(40), repositoryId: 501, committedAt: '2026-11-10T00:00:00.000Z',
+      authorGithubId: 900005, authorHandle: 'loottown-synth-erin',
+      coAuthors: [
+        { githubId: 900005, handle: 'loottown-synth-erin' },
+        { githubId: 900006, handle: 'loottown-synth-finn' },
+        { githubId: null, handle: null },
+        { githubId: 900007, handle: 'loottown-synth[bot]' },
+      ],
+    };
+    const commits = [
+      shared, { ...shared, repositoryId: 502 },
+      {
+        ...shared, sha: 'b'.repeat(40), repositoryId: 502, authorGithubId: null, authorHandle: null,
+        coAuthors: [{ githubId: 900006, handle: 'loottown-synth-finn' }],
+      },
+    ];
+
+    const both = evaluateCommunityAttribution({ community, repositories, commits });
+    expect(both.venue.people.map((p) => [p.githubId, p.communityCommitCount])).toEqual([[900005, 1], [900006, 2]]);
+    expect(both.unresolvedCommitCount).toBe(2);
+    expect(both.venue).not.toHaveProperty('unresolvedCommitCount');
+
+    const unlinked = evaluateCommunityAttribution({ community, repositories: [repositories[0]], commits });
+    expect(unlinked.venue.people.map((p) => p.communityCommitCount)).toEqual([1, 1]);
+    expect(unlinked.unresolvedCommitCount).toBe(1);
+  });
+
+  it('does not certify a zero count without a completed repository watermark', () => {
+    const result = evaluateCommunityAttribution({
+      community: { id: 47, name: 'Synthetic Unsynced Studio' },
+      repositories: [{ repositoryId: 601, slug: 'studio/r601', isPublic: true, syncStatus: 'complete', syncedAt: null }],
+      commits: [],
+      knownEligibleParticipants: [{ githubId: 900008, handle: 'loottown-synth-gale' }],
+    });
+    expect(result.coverageState).toBe('partial');
+    expect(result.venue.people[0].communityCommitCount).toBeNull();
+  });
 });

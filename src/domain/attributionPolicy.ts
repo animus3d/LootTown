@@ -20,6 +20,11 @@ export interface RawCommitRecord {
   authorGithubId: number | null;
   authorHandle: string | null;
   authorType?: 'User' | 'Bot' | 'Organization';
+  coAuthors?: Array<{
+    githubId: number | null;
+    handle: string | null;
+    type?: 'User' | 'Bot' | 'Organization';
+  }>;
   parentCount?: number;
   committedAt: string;
 }
@@ -34,6 +39,8 @@ export interface AttributionInput {
 
 export interface AttributionEvaluation {
   coverageState: RepoSyncStatus;
+  /** Internal only: distinct SHAs with at least one unresolved author. */
+  unresolvedCommitCount: number;
   venue: VenueV1;
 }
 
@@ -52,7 +59,7 @@ export function isExcludedAuthor(
 
 function resolveCoverageState(repositories: LinkedRepoSnapshot[]): RepoSyncStatus {
   if (repositories.some((r) => !r.isPublic || r.syncStatus === 'error')) return 'error';
-  if (repositories.some((r) => r.syncStatus === 'partial')) return 'partial';
+  if (repositories.some((r) => r.syncStatus === 'partial' || (r.syncStatus === 'complete' && !r.syncedAt))) return 'partial';
   if (repositories.some((r) => r.syncStatus === 'stale')) return 'stale';
   return 'complete';
 }
@@ -82,6 +89,7 @@ export function evaluateCommunityAttribution(input: AttributionInput): Attributi
     : null;
 
   const peopleMap = new Map<number, { handle: string; latestCommitAt: string; shas: Set<string> }>();
+  const unresolved = new Set<string>();
 
   for (const p of input.knownEligibleParticipants ?? []) {
     if (isExcludedAuthor(p.githubId, p.handle, 'User')) continue;
@@ -93,20 +101,27 @@ export function evaluateCommunityAttribution(input: AttributionInput): Attributi
   for (const c of input.commits) {
     if (!linkedPublicIds.has(c.repositoryId)) continue;
     if ((c.parentCount ?? 1) > 1) continue; // exclude merge commits
-    if (isExcludedAuthor(c.authorGithubId, c.authorHandle, c.authorType)) continue;
-    const gid = c.authorGithubId!;
-    const handle = c.authorHandle!.trim();
     const shaNorm = c.sha.trim().toLowerCase();
     if (!shaNorm) continue;
 
-    const existing = peopleMap.get(gid);
-    if (!existing) {
-      peopleMap.set(gid, { handle, latestCommitAt: c.committedAt, shas: new Set([shaNorm]) });
-    } else {
-      existing.shas.add(shaNorm);
-      if (c.committedAt > existing.latestCommitAt || (c.committedAt === existing.latestCommitAt && handle < existing.handle)) {
-        existing.handle = handle;
-        existing.latestCommitAt = c.committedAt;
+    const primary = { githubId: c.authorGithubId, handle: c.authorHandle, type: c.authorType };
+    for (const author of [primary, ...(c.coAuthors ?? [])]) {
+      const { githubId, type } = author;
+      const handle = author.handle?.trim();
+      if (githubId === null || !handle) {
+        unresolved.add(shaNorm);
+        continue;
+      }
+      if (isExcludedAuthor(githubId, handle, type)) continue;
+      const existing = peopleMap.get(githubId);
+      if (!existing) {
+        peopleMap.set(githubId, { handle, latestCommitAt: c.committedAt, shas: new Set([shaNorm]) });
+      } else {
+        existing.shas.add(shaNorm);
+        if (c.committedAt > existing.latestCommitAt || (c.committedAt === existing.latestCommitAt && handle < existing.handle)) {
+          existing.handle = handle;
+          existing.latestCommitAt = c.committedAt;
+        }
       }
     }
   }
@@ -131,5 +146,5 @@ export function evaluateCommunityAttribution(input: AttributionInput): Attributi
     people,
   });
 
-  return { coverageState, venue };
+  return { coverageState, unresolvedCommitCount: unresolved.size, venue };
 }
