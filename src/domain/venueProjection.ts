@@ -14,6 +14,7 @@ export interface UpstreamProjectRepository {
   lastSyncedAt: string | null;
 }
 
+/** One row per GitHub-resolved author or co-author, not just the primary actor. */
 export interface UpstreamCommitRecord {
   repositoryId: number;
   sha: string;
@@ -46,7 +47,7 @@ export function httpStatusForProjectionState(state: CoverageState): 200 | 503 {
 }
 
 export function buildCommunityVenueProjection(input: BuildProjectionInput): ProjectionSnapshot {
-  const staleThresholdMs = input.staleThresholdMs ?? 24 * 60 * 60 * 1000;
+  const staleThresholdMs = input.staleThresholdMs ?? 48 * 60 * 60 * 1000;
 
   if (input.upstreamUnavailable) {
     return {
@@ -80,10 +81,8 @@ export function buildCommunityVenueProjection(input: BuildProjectionInput): Proj
   const syncedTimestamps = publicRepos
     .map((r) => r.lastSyncedAt)
     .filter((ts): ts is string => ts !== null)
-    .sort();
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
   const oldestSyncedAt = syncedTimestamps.length > 0 ? syncedTimestamps[0] : null;
-  const newestSyncedAt =
-    syncedTimestamps.length > 0 ? syncedTimestamps[syncedTimestamps.length - 1] : null;
 
   const allSynced = publicRepos.length > 0 && publicRepos.every((r) => r.syncComplete && r.lastSyncedAt !== null);
   const isStale =
@@ -96,11 +95,13 @@ export function buildCommunityVenueProjection(input: BuildProjectionInput): Proj
   for (const commit of input.commits) {
     if (!publicRepoIds.has(commit.repositoryId)) continue;
     if (commit.isBot || commit.isMergeCommit) continue;
-    if (commit.authorGithubId === null || !commit.authorHandle) continue;
+    const handle = commit.authorHandle?.trim();
+    if (!handle || handle.toLowerCase() === 'ghost' || handle.toLowerCase().endsWith('[bot]')) continue;
+    if (commit.authorGithubId === null || commit.authorGithubId === 10137) continue;
 
     let entry = byUser.get(commit.authorGithubId);
     if (!entry) {
-      entry = { handle: commit.authorHandle, shas: new Set<string>() };
+      entry = { handle, shas: new Set<string>() };
       byUser.set(commit.authorGithubId, entry);
     }
     entry.shas.add(commit.sha.toLowerCase());
@@ -144,7 +145,7 @@ export function buildCommunityVenueProjection(input: BuildProjectionInput): Proj
     coverage: {
       state,
       complete,
-      lastSyncedAt: newestSyncedAt,
+      lastSyncedAt: complete ? oldestSyncedAt : null,
       policyVersion: PROJECTION_POLICY_VERSION,
     },
     people,

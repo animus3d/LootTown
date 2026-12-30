@@ -4,13 +4,15 @@
 
 ## Contract Summary
 - **Schema Version:** `1` (`schemaVersion: 1`), directly convertible to `VenueV1` (`src/contracts/venue.ts`).
-- **Policy Version:** `attribution-policy-v1` (deduplicated by canonical commit SHA across linked **public** repositories; never sums per-repo counts).
+- **Policy Version:** `attribution-policy-v1` (proposed in [#41](https://github.com/devloot-xyz/LootTown/pull/41)). Flatten each commit into one row per GitHub-resolved author or co-author with the current public handle. Deduplicate by person and canonical SHA across linked **public** repositories; never sum per-repo counts. Track unresolved authors internally without suppressing resolved credit.
 - **Stable Identifiers:** `community.id`, `repositories[].id`, and `people[].githubId` are positive integer IDs.
 - **Privacy & Visibility:**
   - Only `visibility === "public"` repositories are included in the projection.
   - Private affiliations, OAuth/access tokens, email addresses, and wallet-as-identity fields are strictly forbidden by `.strict()` schema validation.
 
 ## Coverage States & HTTP Semantics
+Target daily refresh. A complete snapshot reports the **oldest** public repository watermark. If any watermark is missing, the history is incomplete; if the oldest exceeds 48 hours, the snapshot is stale. Neither case certifies a community count or a complete watermark. The repository sidecar still records individual sync times.
+
 | `coverage.state` | `coverage.complete` | `communityCommitCount` | HTTP Status | Meaning |
 | --- | --- | --- | --- | --- |
 | `complete` | `true` | `number` (`>= 0`) | `200 OK` | All linked public repos synced within freshness window |

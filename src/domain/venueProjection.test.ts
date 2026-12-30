@@ -54,6 +54,35 @@ describe('venueProjection v1', () => {
     expect(venue.people).toHaveLength(2);
   });
 
+  it('uses the oldest public watermark and credits resolved co-authors once per SHA', () => {
+    const watermark = '2026-11-30T12:00:00Z';
+    const input = {
+      community: { id: 15, name: 'Synthetic Guild' },
+      repositories: [
+        { id: 1, fullName: 'guild/core', visibility: 'public', syncComplete: true, lastSyncedAt: watermark },
+        { id: 2, fullName: 'guild/mirror', visibility: 'public', syncComplete: true, lastSyncedAt: FRESH_SYNC },
+      ] satisfies UpstreamProjectRepository[],
+      commits: [
+        { repositoryId: 1, sha: 'aa', authorGithubId: 1, authorHandle: 'alice' },
+        { repositoryId: 1, sha: 'aa', authorGithubId: 2, authorHandle: 'bob' },
+        { repositoryId: 2, sha: 'AA', authorGithubId: 2, authorHandle: 'bob' },
+        { repositoryId: 1, sha: 'aa', authorGithubId: null, authorHandle: null },
+        { repositoryId: 1, sha: 'aa', authorGithubId: 10137, authorHandle: 'ghost' },
+        { repositoryId: 1, sha: 'aa', authorGithubId: 3, authorHandle: 'automation[bot]' },
+      ],
+      snapshotId: 'snap-coauthors',
+      nowIso: NOW,
+    };
+    const current = buildCommunityVenueProjection(input);
+    expect(current.coverage.lastSyncedAt).toBe(watermark);
+    expect(current.people.map((p) => [p.githubId, p.communityCommitCount])).toEqual([[1, 1], [2, 1]]);
+
+    const stale = buildCommunityVenueProjection({ ...input, nowIso: '2026-12-02T12:00:01Z' });
+    expect(stale.coverage.state).toBe('stale');
+    expect(stale.coverage.lastSyncedAt).toBeNull();
+    expect(stale.people.map((p) => p.communityCommitCount)).toEqual([null, null]);
+  });
+
   it('distinguishes empty, partial, stale, and unavailable states with nullable counts', () => {
     const emptySnap = buildCommunityVenueProjection({
       community: { id: 8, name: 'EmptyTown' },
